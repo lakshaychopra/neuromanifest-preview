@@ -1430,14 +1430,44 @@ a.contact-card:hover { border-color: rgba(236, 211, 157, 0.5); transform: transl
 
   const ambientPoint = (geo) => (geo.orbit && Math.random() < 0.4 ? orbitPoint(geo.orbit) : archPoint(geo.arch));
 
+  function makeCanvas(figure) {
+    const canvas = Object.assign(document.createElement("canvas"), { className: "portrait-dust" });
+    canvas.setAttribute("aria-hidden", "true");
+    figure.append(canvas);
+    return canvas;
+  }
+
+  // Sizes the canvas for the screen's pixel ratio and returns the new geometry.
+  function fitCanvas(canvas, ctx, frame, orbit) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const geo = measure(canvas, frame, orbit);
+    canvas.width = geo.w * dpr;
+    canvas.height = geo.h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return geo;
+  }
+
+  function trackPointer(figure, canvas, state, spawnAt) {
+    const toLocal = (event) => {
+      const box = canvas.getBoundingClientRect();
+      return { x: event.clientX - box.left, y: event.clientY - box.top };
+    };
+    figure.addEventListener("pointermove", (event) => {
+      const point = toLocal(event);
+      const last = state.lastSpawn;
+      if (last && Math.hypot(point.x - last.x, point.y - last.y) <= SPAWN_STEP_PX) return;
+      Object.assign(state, { lastSpawn: point });
+      spawnAt(point, 4, TRAIL);
+    }, { passive: true });
+    figure.addEventListener("pointerdown", (event) => spawnAt(toLocal(event), 40, BURST), { passive: true });
+    figure.addEventListener("pointerleave", () => Object.assign(state, { lastSpawn: null }));
+  }
+
   function initPortraitDust() {
     const figure = document.querySelector(".portrait");
     const frame = figure?.querySelector(".portrait-frame");
     if (!dust || reduceMotion || !figure || !frame) return;
-
-    const canvas = Object.assign(document.createElement("canvas"), { className: "portrait-dust" });
-    canvas.setAttribute("aria-hidden", "true");
-    figure.append(canvas);
+    const canvas = makeCanvas(figure);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const orbit = figure.querySelector(".portrait-orbit");
@@ -1447,10 +1477,10 @@ a.contact-card:hover { border-color: rgba(236, 211, 157, 0.5); transform: transl
     let visible = false;
     let frameId = 0;
 
-    const add = (fresh) => Object.assign(state, { sparkles: [...state.sparkles, ...fresh].slice(-MAX_SPARKLES) });
     const spawnAt = (point, count, options) => {
       const now = performance.now();
-      add(Array.from({ length: count }, () => dust.make(point.x, point.y, now, options)));
+      const fresh = Array.from({ length: count }, () => dust.make(point.x, point.y, now, options));
+      Object.assign(state, { sparkles: [...state.sparkles, ...fresh].slice(-MAX_SPARKLES) });
     };
 
     const render = (now) => {
@@ -1468,34 +1498,11 @@ a.contact-card:hover { border-color: rgba(236, 211, 157, 0.5); transform: transl
       render(now);
       frameId = visible ? requestAnimationFrame(loop) : 0;
     };
+    const resize = () => Object.assign(state, { geo: fitCanvas(canvas, ctx, frame, orbit) });
 
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const geo = measure(canvas, frame, orbit);
-      canvas.width = geo.w * dpr;
-      canvas.height = geo.h * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      Object.assign(state, { geo });
-    };
-
-    const toLocal = (event) => {
-      const box = canvas.getBoundingClientRect();
-      return { x: event.clientX - box.left, y: event.clientY - box.top };
-    };
-
-    figure.addEventListener("pointermove", (event) => {
-      const point = toLocal(event);
-      const last = state.lastSpawn;
-      if (last && Math.hypot(point.x - last.x, point.y - last.y) <= SPAWN_STEP_PX) return;
-      Object.assign(state, { lastSpawn: point });
-      spawnAt(point, 4, TRAIL);
-    }, { passive: true });
-    figure.addEventListener("pointerdown", (event) => spawnAt(toLocal(event), 40, BURST), { passive: true });
-    figure.addEventListener("pointerleave", () => Object.assign(state, { lastSpawn: null }));
-
+    trackPointer(figure, canvas, state, spawnAt);
     window.addEventListener("resize", resize, { passive: true });
     resize();
-
     new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       if (visible) resize();
